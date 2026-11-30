@@ -35,7 +35,7 @@ export default function WalkMap() {
 
   const L = useRef<Leaflet | null>(null);
   const map = useRef<LType.Map | null>(null);
-  const layers = useRef<{ ring: LType.LayerGroup; pins: LType.LayerGroup; route: LType.LayerGroup; start: LType.Marker | null }>();
+  const layers = useRef<{ ring: LType.LayerGroup; pins: LType.LayerGroup; route: LType.LayerGroup; start: LType.Marker | null } | undefined>(undefined);
   const pickRef = useRef(false);
   const langRef = useRef<Lang>('ko');
   pickRef.current = pickMode;
@@ -61,7 +61,8 @@ export default function WalkMap() {
   useEffect(() => {
     let dead = false;
     (async () => {
-      const Lf = (await import('leaflet')).default as Leaflet;
+      const mod = await import('leaflet');
+      const Lf = ((mod as unknown as { default?: Leaflet }).default ?? (mod as unknown as Leaflet)) as Leaflet;
       if (dead || map.current) return;
       L.current = Lf;
       const m = Lf.map('map', { center: [DEFAULT_ORIGIN.lat, DEFAULT_ORIGIN.lng], zoom: 15, zoomControl: false });
