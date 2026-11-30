@@ -40,12 +40,12 @@ export default function WalkMap() {
   const langRef = useRef<Lang>('ko');
   pickRef.current = pickMode;
   langRef.current = lang;
-  const t = useCallback((k: string, v?: Record<string, string | number>) => tr(lang, k, v), [lang]);
+  const t = useCallback((k: string, v?: Record<string, string | number>) => tr('ko', k, v), []);
 
   // 1) restore saved settings
   useEffect(() => {
     const s = loadJSON<Partial<Settings>>('walk:settings', {});
-    setLang(s.lang ?? detectLang());
+    setLang(s.lang ?? 'ko');
     if (s.origin) setOrigin(s.origin);
     if (s.cats) setCats(s.cats.filter((c) => c in CATS));
     if (s.maxMin) setMaxMin(s.maxMin);
@@ -131,7 +131,7 @@ export default function WalkMap() {
         if (hit) {
           if (dead) return;
           setStore((s) => ({ ...s, [key]: hit.v }));
-          setStatus(t('cached', { c: label, n: hit.v.length, d: new Date(hit.t).toLocaleDateString(lang) }));
+          setStatus(t('cached', { c: label, n: hit.v.length, d: new Date(hit.t).toLocaleDateString('ko') }));
           continue;
         }
         setStatus(t('loading', { c: label }));
@@ -149,7 +149,7 @@ export default function WalkMap() {
 
   const nameOf = useCallback((p: Place) => {
     const n = p.names;
-    const v = lang === 'ko' ? n.ko || n.def || n.en || n.ja : lang === 'en' ? n.en || n.def || n.ja || n.ko : n.ja || n.def || n.en || n.ko;
+    const v = lang === 'ko' ? n.ko || n.def || n.en || n.ja : lang === 'en' ? n.en || n.def || n.ja || n.ko : n.def || n.ja || n.en || n.ko;
     return v || t('unnamed');
   }, [lang, t]);
 
@@ -225,7 +225,7 @@ export default function WalkMap() {
           <h1>{t('title')}</h1>
           <div className="row">
             <select aria-label={t('language')} value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="pillbtn">
-              {LANGS.map((l) => <option key={l} value={l}>{l === 'ko' ? '한국어' : l === 'en' ? 'English' : '日本語'}</option>)}
+              {LANGS.map((l) => <option key={l} value={l}>{l === 'ko' ? '이름: 한글' : l === 'en' ? '이름: 영어' : '이름: 원어'}  lib/i18n.ts</option>)}
             </select>
             <button className="pillbtn" onClick={() => setPanelOpen(false)}>{t('fold')}</button>
           </div>
