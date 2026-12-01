@@ -2,27 +2,34 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as LType from 'leaflet';
-import { CACHE_TTL_MS, CATS, CatKey, DEFAULT_ORIGIN, DETOUR, Place, SPEED } from '../lib/config';
-import { LANGS, Lang, detectLang, tr } from '../lib/i18n';
+import { CACHE_TTL_MS, CATS, CatKey, DEFAULT_ORIGIN, Place, SPEED } from '../lib/config';
+import { NAME_LANGS, NAME_LANG_LABEL, NameLang, tr } from '../lib/i18n';
 import { cacheClear, cacheGet, cacheSet, loadJSON, saveJSON } from '../lib/storage';
 import { LatLng, cellKey, estMin, fetchPlaces, fetchRoute, hav } from '../lib/geo';
 
 type Leaflet = typeof LType;
 type Origin = { lat: number; lng: number };
-type Settings = { lang: Lang; origin: Origin; cats: CatKey[]; maxMin: number };
+type Settings = { nameLang: NameLang; origin: Origin; cats: CatKey[]; maxMin: number };
 type Row = Place & { d: number; m: number };
-type Info = { name: string; text: string; warn?: string } | { loading: true } | null;
+type Info = { loading: true } | { place: Row; name: string; text: string; warn?: string } | null;
+type Layers = { ring: LType.LayerGroup; pins: LType.LayerGroup; route: LType.LayerGroup; start: LType.Marker | null };
+
+const t = tr;
 
 const TILES: [string, LType.TileLayerOptions][] = [
   ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'origin', attribution: '&copy; OpenStreetMap contributors' }],
   ['https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; 国土地理院' }],
 ];
 
+const gmapUrl = (o: Origin, p: Place) =>
+  `https://www.google.com/maps/dir/?api=1&origin=${o.lat},${o.lng}&destination=${p.lat},${p.lng}&travelmode=walking`;
+
 export default function WalkMap() {
-  const [lang, setLang] = useState<Lang>('ko');
+  const [nameLang, setNameLang] = useState<NameLang>('ko');
   const [origin, setOrigin] = useState<Origin>({ lat: DEFAULT_ORIGIN.lat, lng: DEFAULT_ORIGIN.lng });
   const [cats, setCats] = useState<CatKey[]>([]);
   const [maxMin, setMaxMin] = useState(30);
+  const [favs, setFavs] = useState<Record<string, Place>>({});
   const [hydrated, setHydrated] = useState(false);
   const [mapReady, setMapReady] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -35,27 +42,27 @@ export default function WalkMap() {
 
   const L = useRef<Leaflet | null>(null);
   const map = useRef<LType.Map | null>(null);
-  const layers = useRef<{ ring: LType.LayerGroup; pins: LType.LayerGroup; route: LType.LayerGroup; start: LType.Marker | null } | undefined>(undefined);
+  const layers = useRef<Layers | undefined>(undefined);
   const pickRef = useRef(false);
-  const langRef = useRef<Lang>('ko');
   pickRef.current = pickMode;
-  langRef.current = lang;
-  const t = useCallback((k: string, v?: Record<string, string | number>) => tr('ko', k, v), []);
 
-  // 1) restore saved settings
+  // 1) restore saved settings and favorites
   useEffect(() => {
     const s = loadJSON<Partial<Settings>>('walk:settings', {});
-    setLang(s.lang ?? 'ko');
+    setNameLang(s.nameLang && NAME_LANGS.includes(s.nameLang) ? s.nameLang : 'ko');
     if (s.origin) setOrigin(s.origin);
     if (s.cats) setCats(s.cats.filter((c) => c in CATS));
     if (s.maxMin) setMaxMin(s.maxMin);
+    setFavs(loadJSON<Record<string, Place>>('walk:favs', {}));
     setOrsKey(localStorage.getItem('orsKey') ?? '');
     setHydrated(true);
   }, []);
   useEffect(() => {
-    if (hydrated) saveJSON('walk:settings', { lang, origin, cats, maxMin } satisfies Settings);
-  }, [hydrated, lang, origin, cats, maxMin]);
-  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+    if (hydrated) saveJSON('walk:settings', { nameLang, origin, cats, maxMin } satisfies Settings);
+  }, [hydrated, nameLang, origin, cats, maxMin]);
+  useEffect(() => {
+    if (hydrated) saveJSON('walk:favs', favs);
+  }, [hydrated, favs]);
 
   // 2) create map once
   useEffect(() => {
@@ -115,7 +122,7 @@ export default function WalkMap() {
     );
     ly.route.clearLayers();
     if (!centeredOnce.current) { m.setView(o, 15); centeredOnce.current = true; }
-  }, [mapReady, hydrated, origin, maxMin, t]);
+  }, [mapReady, hydrated, origin, maxMin]);
 
   // 4) load places (saved data first, network only when missing)
   const originKey = `${origin.lat.toFixed(3)},${origin.lng.toFixed(3)}`;
@@ -149,9 +156,9 @@ export default function WalkMap() {
 
   const nameOf = useCallback((p: Place) => {
     const n = p.names;
-    const v = lang === 'ko' ? n.ko || n.def || n.en || n.ja : lang === 'en' ? n.en || n.def || n.ja || n.ko : n.def || n.ja || n.en || n.ko;
-    return v || t('unnamed');
-  }, [lang, t]);
+    const v = nameLang === 'ko' ? n.ko || n.def || n.en || n.ja : nameLang === 'en' ? n.en || n.def || n.ja || n.ko : n.def || n.ja || n.en || n.ko;
+    return v || p.brand || t('unnamed');
+  }, [nameLang]);
 
   const rows: Row[] = useMemo(() => {
     const o: LatLng = [origin.lat, origin.lng];
@@ -166,6 +173,25 @@ export default function WalkMap() {
     return out.sort((a, b) => a.d - b.d);
   }, [cats, store, origin, maxMin]);
 
+  const favRows: Row[] = useMemo(() => {
+    const o: LatLng = [origin.lat, origin.lng];
+    return Object.values(favs)
+      .map((p) => {
+        const d = hav(o, [p.lat, p.lng]);
+        return { ...p, d, m: estMin(d) };
+      })
+      .sort((a, b) => a.d - b.d);
+  }, [favs, origin]);
+
+  const toggleFav = useCallback((p: Place) => {
+    setFavs((f) => {
+      const n = { ...f };
+      if (n[p.id]) delete n[p.id];
+      else n[p.id] = { id: p.id, k: p.k, lat: p.lat, lng: p.lng, names: p.names, brand: p.brand };
+      return n;
+    });
+  }, []);
+
   const pick = useCallback(async (p: Row, zoom = false) => {
     const Lf = L.current, m = map.current, ly = layers.current;
     if (!Lf || !m || !ly) return;
@@ -179,23 +205,30 @@ export default function WalkMap() {
     const min = Math.round(r.dist / SPEED);
     const src = r.src === 'osm' ? 'srcOsm' : r.src === 'ors' ? 'srcOrs' : 'srcEst';
     setInfo({
+      place: p,
       name: nameOf(p),
       text: t('walk', { m: min, k: (r.dist / 1000).toFixed(2), s: t(src) }),
       warn: min > 30 ? t('over30') : undefined,
     });
-  }, [origin, nameOf, t]);
+  }, [origin, nameOf]);
 
-  // 5) pins
+  // 5) pins (favorites shown as gold stars)
   useEffect(() => {
     const Lf = L.current, ly = layers.current;
     if (!mapReady || !Lf || !ly) return;
     ly.pins.clearLayers();
     rows.forEach((p) => {
+      if (favs[p.id]) return;
       Lf.marker([p.lat, p.lng], {
         icon: Lf.divIcon({ className: '', html: `<div class="pin" style="background:${CATS[p.k].color}">${CATS[p.k].icon}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }),
       }).addTo(ly.pins).on('click', () => pick(p));
     });
-  }, [mapReady, rows, pick]);
+    favRows.forEach((p) => {
+      Lf.marker([p.lat, p.lng], {
+        icon: Lf.divIcon({ className: '', html: `<div class="pin" style="background:#f59e0b;width:26px;height:26px;font-size:14px">★</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }),
+      }).addTo(ly.pins).on('click', () => pick(p));
+    });
+  }, [mapReady, rows, favRows, favs, pick]);
 
   useEffect(() => {
     map.current?.getContainer().classList.toggle('picking', pickMode);
@@ -211,21 +244,44 @@ export default function WalkMap() {
   };
   const shown = rows.slice(0, 150);
 
+  const renderItem = (p: Row) => (
+    <div key={p.id} className={'item' + (selId === p.id ? ' sel' : '')} onClick={() => pick(p, true)}>
+      <div style={{ minWidth: 0 }}>
+        <span>{nameOf(p)}</span>
+        <small>{CATS[p.k].icon} {t('cat' + p.k)}{p.names.def && p.names.def !== nameOf(p) ? ' · ' + p.names.def : ''}</small>
+      </div>
+      <div className="right">
+        <b>{t('about', { n: p.m })}</b>
+        <button className="star" aria-label="favorite" onClick={(e) => { e.stopPropagation(); toggleFav(p); }}>{favs[p.id] ? '★' : '☆'}</button>
+      </div>
+    </div>
+  );
+
   return (
     <div id="app">
       <div id="map" />
       {!panelOpen && <button id="reopen" onClick={() => setPanelOpen(true)}>{t('open')}</button>}
       {info && (
         <div id="info">
-          {'loading' in info ? t('routing') : (<><b>{info.name}</b><div style={{ marginTop: 4 }}>{info.text}</div>{info.warn && <div style={{ color: '#b45309' }}>{info.warn}</div>}</>)}
+          {'loading' in info ? t('routing') : (
+            <>
+              <b>{info.name}</b>
+              <div style={{ marginTop: 4 }}>{info.text}</div>
+              {info.warn && <div style={{ color: '#b45309' }}>{info.warn}</div>}
+              <div className="infobtns">
+                <a className="linkbtn" href={gmapUrl(origin, info.place)} target="_blank" rel="noopener noreferrer">{t('gmap')}</a>
+                <button className="favbtn" onClick={() => toggleFav(info.place)}>{favs[info.place.id] ? t('favDel') : t('favAdd')}</button>
+              </div>
+            </>
+          )}
         </div>
       )}
       <aside id="panel" className={panelOpen ? '' : 'hide'}>
         <header>
           <h1>{t('title')}</h1>
           <div className="row">
-            <select aria-label={t('language')} value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="pillbtn">
-              {LANGS.map((l) => <option key={l} value={l}>{l === 'ko' ? '이름: 한글' : l === 'en' ? '이름: 영어' : '이름: 원어'}  lib/i18n.ts</option>)}
+            <select aria-label={t('nameLang')} title={t('nameLang')} value={nameLang} onChange={(e) => setNameLang(e.target.value as NameLang)} className="pillbtn">
+              {NAME_LANGS.map((l) => <option key={l} value={l}>{NAME_LANG_LABEL[l]}</option>)}
             </select>
             <button className="pillbtn" onClick={() => setPanelOpen(false)}>{t('fold')}</button>
           </div>
@@ -256,20 +312,16 @@ export default function WalkMap() {
               {[10, 20, 30].map((mn) => <div key={mn} className={'seg' + (maxMin === mn ? ' on' : '')} onClick={() => setMaxMin(mn)}>{t('min' + mn)}</div>)}
             </div>
           </section>
+          <section>
+            <h2>{t('favs')} ({favRows.length})</h2>
+            <div id="favlist">
+              {favRows.length === 0 ? <p className="note">{t('favEmpty')}</p> : favRows.map(renderItem)}
+            </div>
+          </section>
           <div id="status">{status || t('idle')}</div>
           <section>
             <h2>{t('results')} ({rows.length} · {t('nearest')}{rows.length > 150 ? ' · ' + t('listLimit', { n: 150 }) : ''})</h2>
-            <div id="list">
-              {shown.map((p) => (
-                <div key={p.id} className={'item' + (selId === p.id ? ' sel' : '')} onClick={() => pick(p, true)}>
-                  <div>
-                    <span>{nameOf(p)}</span>
-                    <small>{CATS[p.k].icon} {t('cat' + p.k)}{p.names.ja && p.names.ja !== nameOf(p) ? ' · ' + p.names.ja : ''}</small>
-                  </div>
-                  <b>{t('about', { n: p.m })}</b>
-                </div>
-              ))}
-            </div>
+            <div id="list">{shown.map(renderItem)}</div>
           </section>
           <details>
             <summary>{t('adv')}</summary>

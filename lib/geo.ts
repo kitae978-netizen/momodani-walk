@@ -46,13 +46,13 @@ export async function fetchPlaces(k: CatKey, lat: number, lng: number): Promise<
         const la = e.lat ?? e.center?.lat, lo = e.lon ?? e.center?.lon;
         if (la == null || lo == null) continue;
         const t = e.tags || {};
-        const key = (t.name || t['name:en'] || '') + la.toFixed(4) + lo.toFixed(4);
+        const key = (t.name || t['name:en'] || t.operator || '') + la.toFixed(4) + lo.toFixed(4);
         if (seen.has(key)) continue;
         seen.add(key);
         out.push({
           id: e.type + e.id, k, lat: la, lng: lo,
           names: { ko: t['name:ko'], en: t['name:en'], ja: t['name:ja'], def: t.name },
-          brand: t.brand,
+          brand: t.brand || t.operator,
         });
       }
       return out;

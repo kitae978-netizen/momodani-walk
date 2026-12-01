@@ -1,19 +1,9 @@
-# Walking Radius Map (Next.js)
+# 도보 생활권 지도 (Next.js)
 
-모모다니역 도보 생활권 지도의 Next.js 버전. 출발점을 지도 클릭/드래그/내 위치로 변경, 불러온 장소 localStorage 저장(30일), 한국어·English·日本語 지원.
+- 출발점: 지도 클릭 / 마커 드래그 / 내 위치 / 모모다니역
+- 장소 종류: 편의점, 전철역, 마트, 쇼핑, 음식점, 약국, ATM (불러온 데이터는 브라우저에 30일 저장)
+- 즐겨찾기(★), 구글맵 도보 길안내 연결, PWA(홈 화면 설치)
+- 메뉴는 한글 고정, 장소 이름만 한글/영어/원어 선택
 
-## 실행
-```bash
-npm install
-npm run dev     # http://localhost:3000
-```
-
-## 배포 (Vercel)
-1. GitHub 저장소에 이 폴더를 push
-2. vercel.com > Add New > Project > 저장소 Import > Deploy (설정 변경 불필요)
-
-## 구조
-- `app/` 레이아웃·페이지
-- `components/WalkMap.tsx` 지도·UI (클라이언트 컴포넌트)
-- `lib/i18n.ts` 번역(ko/en/ja)
-- `lib/storage.ts` 저장(캐시) 로직, `lib/geo.ts` Overpass·경로 조회
+## 배포
+GitHub 저장소에 파일을 올리면 Vercel이 자동 배포합니다.
